@@ -1,0 +1,178 @@
+package com.innowise.paymentService.service;
+
+import com.innowise.paymentService.mapper.PaymentMapperImpl;
+import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
+import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
+import com.innowise.paymentService.model.dto.response.ResponsePaymentTotalDto;
+import com.innowise.paymentService.model.entity.Payment;
+import com.innowise.paymentService.model.enums.PaymentStatus;
+import com.innowise.paymentService.repository.PaymentRepository;
+import com.innowise.paymentService.service.impl.PaymentServiceImpl;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.validation.beanvalidation.MethodValidationPostProcessor;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@SpringJUnitConfig(PaymentServiceImplTest.Config.class)
+class PaymentServiceImplTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-13T12:00:00Z");
+    private static final Instant FROM = Instant.parse("2026-12-01T00:00:00Z");
+    private static final Instant TO = Instant.parse("2026-12-31T23:59:59Z");
+
+    @Configuration
+    @EnableMethodSecurity
+    @Import({PaymentServiceImpl.class, PaymentMapperImpl.class})
+    static class Config {
+        @Bean
+        Clock clock() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+
+        @Bean
+        static MethodValidationPostProcessor methodValidationPostProcessor() {
+            return new MethodValidationPostProcessor();
+        }
+    }
+
+    @Autowired
+    private PaymentService paymentService;
+
+    @MockitoBean
+    private PaymentRepository paymentRepository;
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_savesPendingPaymentWithCurrentTime() {
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
+            Payment payment = invocation.getArgument(0);
+            payment.setId(1L);
+            return payment;
+        });
+
+        ResponsePaymentDto result = paymentService.createPayment(7L, new CreatePaymentDto(3L, new BigDecimal("49.99")));
+
+        ArgumentCaptor<Payment> saved = ArgumentCaptor.forClass(Payment.class);
+        verify(paymentRepository).save(saved.capture());
+        assertThat(saved.getValue().getUserId()).isEqualTo(7L);
+        assertThat(saved.getValue().getOrderId()).isEqualTo(3L);
+        assertThat(saved.getValue().getStatus()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(saved.getValue().getTimestamp()).isEqualTo(NOW);
+        assertThat(result).isEqualTo(
+                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.PENDING, NOW, new BigDecimal("49.99")));
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_forAnotherUser_isDenied() {
+        assertThatThrownBy(() -> paymentService.createPayment(8L, new CreatePaymentDto(3L, BigDecimal.TEN)))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    @SuppressWarnings("unchecked")
+    void getPayments_userCanSearchOwnPayments() {
+        Payment payment = payment(1L, 3L, 7L);
+        when(paymentRepository.findAll(any(Specification.class), any(PageRequest.class)))
+                .thenReturn(new PageImpl<>(List.of(payment)));
+
+        Page<ResponsePaymentDto> result =
+                paymentService.getPayments(7L, null, PaymentStatus.SUCCESS, PageRequest.of(0, 20));
+
+        assertThat(result.getContent()).extracting(ResponsePaymentDto::id).containsExactly(1L);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getPayments_userCannotSearchWithoutOwnUserId() {
+        assertThatThrownBy(() -> paymentService.getPayments(null, 3L, null, PageRequest.of(0, 20)))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> paymentService.getPayments(8L, null, null, PageRequest.of(0, 20)))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "ADMIN")
+    @SuppressWarnings("unchecked")
+    void getPayments_adminCanSearchByAnyFilter() {
+        when(paymentRepository.findAll(any(Specification.class), any(PageRequest.class)))
+                .thenReturn(new PageImpl<>(List.of(payment(1L, 3L, 7L), payment(2L, 3L, 8L))));
+
+        Page<ResponsePaymentDto> result = paymentService.getPayments(null, 3L, null, PageRequest.of(0, 20));
+
+        assertThat(result.getContent()).hasSize(2);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getUserTotal_returnsSumForCurrentUser() {
+        when(paymentRepository.sumByUserIdAndTimestampBetween(7L, FROM, TO)).thenReturn(new BigDecimal("150.00"));
+
+        ResponsePaymentTotalDto result = paymentService.getUserTotal(7L, FROM, TO);
+
+        assertThat(result).isEqualTo(new ResponsePaymentTotalDto(7L, FROM, TO, new BigDecimal("150.00")));
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getUserTotal_rejectsReversedRange() {
+        assertThatThrownBy(() -> paymentService.getUserTotal(7L, TO, FROM))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "ADMIN")
+    void getTotalForAllUsers_adminGetsSum() {
+        when(paymentRepository.sumByTimestampBetween(FROM, TO)).thenReturn(new BigDecimal("1000.00"));
+
+        ResponsePaymentTotalDto result = paymentService.getTotalForAllUsers(FROM, TO);
+
+        assertThat(result.total()).isEqualByComparingTo("1000.00");
+        assertThat(result.userId()).isNull();
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getTotalForAllUsers_userIsDenied() {
+        assertThatThrownBy(() -> paymentService.getTotalForAllUsers(FROM, TO))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    private static Payment payment(Long id, Long orderId, Long userId) {
+        Payment payment = new Payment();
+        payment.setId(id);
+        payment.setOrderId(orderId);
+        payment.setUserId(userId);
+        payment.setStatus(PaymentStatus.SUCCESS);
+        payment.setTimestamp(NOW);
+        payment.setPaymentAmount(BigDecimal.TEN);
+        return payment;
+    }
+}
