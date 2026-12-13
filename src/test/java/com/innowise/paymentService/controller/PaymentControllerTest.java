@@ -3,6 +3,7 @@ package com.innowise.paymentService.controller;
 import com.innowise.paymentService.auth.config.JwtConfig;
 import com.innowise.paymentService.auth.config.SecurityConfig;
 import com.innowise.paymentService.auth.security.SecurityErrorHandler;
+import com.innowise.paymentService.exception.RandomNumberServiceUnavailableException;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentTotalDto;
@@ -55,7 +56,7 @@ class PaymentControllerTest {
     @Test
     void createPayment_usesUserIdFromToken() throws Exception {
         when(paymentService.createPayment(eq(7L), any(CreatePaymentDto.class))).thenReturn(
-                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.PENDING, NOW, new BigDecimal("49.99")));
+                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
 
         mockMvc.perform(post("/api/payments")
                         .with(jwt().jwt(token -> token.subject("7").claim("role", "USER")))
@@ -66,9 +67,23 @@ class PaymentControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", "http://localhost/api/payments/1"))
                 .andExpect(jsonPath("$.userId").value(7))
-                .andExpect(jsonPath("$.status").value("PENDING"));
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
 
         verify(paymentService).createPayment(7L, new CreatePaymentDto(3L, new BigDecimal("49.99")));
+    }
+
+    @Test
+    void createPayment_whenRandomNumberServiceIsDown_returns503() throws Exception {
+        when(paymentService.createPayment(eq(7L), any(CreatePaymentDto.class)))
+                .thenThrow(new RandomNumberServiceUnavailableException("timeout"));
+
+        mockMvc.perform(post("/api/payments")
+                        .with(jwt().jwt(token -> token.subject("7")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"orderId": 3, "paymentAmount": 10}
+                                """))
+                .andExpect(status().isServiceUnavailable());
     }
 
     @Test

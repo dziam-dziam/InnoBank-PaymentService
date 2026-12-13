@@ -1,5 +1,7 @@
 package com.innowise.paymentService.service;
 
+import com.innowise.paymentService.client.RandomNumberClient;
+import com.innowise.paymentService.exception.RandomNumberServiceUnavailableException;
 import com.innowise.paymentService.mapper.PaymentMapperImpl;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
@@ -66,14 +68,14 @@ class PaymentServiceImplTest {
     @MockitoBean
     private PaymentRepository paymentRepository;
 
+    @MockitoBean
+    private RandomNumberClient randomNumberClient;
+
     @Test
     @WithMockUser(username = "7", roles = "USER")
-    void createPayment_savesPendingPaymentWithCurrentTime() {
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
-            Payment payment = invocation.getArgument(0);
-            payment.setId(1L);
-            return payment;
-        });
+    void createPayment_withEvenRandomNumber_savesSuccessfulPayment() {
+        when(randomNumberClient.getRandomNumber()).thenReturn(42L);
+        returnSavedPaymentWithId(1L);
 
         ResponsePaymentDto result = paymentService.createPayment(7L, new CreatePaymentDto(3L, new BigDecimal("49.99")));
 
@@ -81,10 +83,40 @@ class PaymentServiceImplTest {
         verify(paymentRepository).save(saved.capture());
         assertThat(saved.getValue().getUserId()).isEqualTo(7L);
         assertThat(saved.getValue().getOrderId()).isEqualTo(3L);
-        assertThat(saved.getValue().getStatus()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(saved.getValue().getStatus()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(saved.getValue().getTimestamp()).isEqualTo(NOW);
         assertThat(result).isEqualTo(
-                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.PENDING, NOW, new BigDecimal("49.99")));
+                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_withOddRandomNumber_savesFailedPayment() {
+        when(randomNumberClient.getRandomNumber()).thenReturn(7L);
+        returnSavedPaymentWithId(2L);
+
+        ResponsePaymentDto result = paymentService.createPayment(7L, new CreatePaymentDto(3L, BigDecimal.TEN));
+
+        assertThat(result.status()).isEqualTo(PaymentStatus.FAILED);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_whenRandomNumberServiceIsDown_doesNotSavePayment() {
+        when(randomNumberClient.getRandomNumber())
+                .thenThrow(new RandomNumberServiceUnavailableException("timeout"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(7L, new CreatePaymentDto(3L, BigDecimal.TEN)))
+                .isInstanceOf(RandomNumberServiceUnavailableException.class);
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_withInvalidDto_isRejected() {
+        assertThatThrownBy(() -> paymentService.createPayment(7L, new CreatePaymentDto(null, new BigDecimal("-1"))))
+                .isInstanceOf(jakarta.validation.ConstraintViolationException.class);
+        verifyNoInteractions(randomNumberClient, paymentRepository);
     }
 
     @Test
@@ -92,7 +124,7 @@ class PaymentServiceImplTest {
     void createPayment_forAnotherUser_isDenied() {
         assertThatThrownBy(() -> paymentService.createPayment(8L, new CreatePaymentDto(3L, BigDecimal.TEN)))
                 .isInstanceOf(AccessDeniedException.class);
-        verifyNoInteractions(paymentRepository);
+        verifyNoInteractions(randomNumberClient, paymentRepository);
     }
 
     @Test
@@ -163,6 +195,14 @@ class PaymentServiceImplTest {
     void getTotalForAllUsers_userIsDenied() {
         assertThatThrownBy(() -> paymentService.getTotalForAllUsers(FROM, TO))
                 .isInstanceOf(AccessDeniedException.class);
+    }
+
+    private void returnSavedPaymentWithId(Long id) {
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
+            Payment payment = invocation.getArgument(0);
+            payment.setId(id);
+            return payment;
+        });
     }
 
     private static Payment payment(Long id, Long orderId, Long userId) {

@@ -23,6 +23,14 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
+    @ExceptionHandler(RandomNumberServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleRandomNumberServiceUnavailable(
+            RandomNumberServiceUnavailableException exception
+    ) {
+        log.warn("Random number service call failed", exception);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ProblemDetail> handleDataConflict() {
         return problem(HttpStatus.CONFLICT, "The operation violates a database constraint");

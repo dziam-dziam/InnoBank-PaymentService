@@ -1,5 +1,6 @@
 package com.innowise.paymentService.service.impl;
 
+import com.innowise.paymentService.client.RandomNumberClient;
 import com.innowise.paymentService.mapper.PaymentMapper;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
@@ -29,6 +30,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final PaymentMapper paymentMapper;
+    private final RandomNumberClient randomNumberClient;
     private final Clock clock;
 
     @Override
@@ -36,7 +38,7 @@ public class PaymentServiceImpl implements PaymentService {
     @PreAuthorize("#userId.toString() == authentication.name")
     public ResponsePaymentDto createPayment(Long userId, CreatePaymentDto dto) {
         Payment payment = paymentMapper.toEntity(dto, userId);
-        payment.setStatus(PaymentStatus.PENDING);
+        payment.setStatus(resolveStatus(randomNumberClient.getRandomNumber()));
         payment.setTimestamp(Instant.now(clock));
 
         return paymentMapper.toDto(paymentRepository.save(payment));
@@ -63,6 +65,10 @@ public class PaymentServiceImpl implements PaymentService {
         validateRange(from, to);
         BigDecimal total = paymentRepository.sumByTimestampBetween(from, to);
         return new ResponsePaymentTotalDto(null, from, to, total);
+    }
+
+    private PaymentStatus resolveStatus(long randomNumber) {
+        return randomNumber % 2 == 0 ? PaymentStatus.SUCCESS : PaymentStatus.FAILED;
     }
 
     private void validateRange(Instant from, Instant to) {
