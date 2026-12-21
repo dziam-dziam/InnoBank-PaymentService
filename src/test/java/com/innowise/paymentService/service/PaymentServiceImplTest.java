@@ -12,12 +12,14 @@ import com.innowise.paymentService.model.entity.Payment;
 import com.innowise.paymentService.model.enums.PaymentStatus;
 import com.innowise.paymentService.repository.PaymentRepository;
 import com.innowise.paymentService.service.impl.PaymentServiceImpl;
+import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -40,6 +42,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -128,9 +131,28 @@ class PaymentServiceImplTest {
 
     @Test
     @WithMockUser(username = "7", roles = "USER")
+    void createPayment_whenSaveFails_doesNotPublishEvent() {
+        when(randomNumberClient.getRandomNumber()).thenReturn(42L);
+        when(paymentRepository.save(any(Payment.class))).thenThrow(new DataIntegrityViolationException("constraint"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(7L, new CreatePaymentDto(3L, BigDecimal.TEN)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(applicationEvents.stream(PaymentEvent.class)).isEmpty();
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
     void createPayment_withInvalidDto_isRejected() {
         assertThatThrownBy(() -> paymentService.createPayment(7L, new CreatePaymentDto(null, new BigDecimal("-1"))))
-                .isInstanceOf(jakarta.validation.ConstraintViolationException.class);
+                .isInstanceOf(ConstraintViolationException.class);
+        verifyNoInteractions(randomNumberClient, paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void createPayment_withoutDto_isRejected() {
+        assertThatThrownBy(() -> paymentService.createPayment(7L, null))
+                .isInstanceOf(ConstraintViolationException.class);
         verifyNoInteractions(randomNumberClient, paymentRepository);
     }
 
@@ -179,6 +201,35 @@ class PaymentServiceImplTest {
 
     @Test
     @WithMockUser(username = "7", roles = "USER")
+    @SuppressWarnings("unchecked")
+    void getPayments_passesPageableAndMapsAllFields() {
+        PageRequest pageable = PageRequest.of(2, 5);
+        when(paymentRepository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(payment(1L, 3L, 7L)), pageable, 11));
+
+        Page<ResponsePaymentDto> result = paymentService.getPayments(7L, null, null, pageable);
+
+        assertThat(result.getTotalElements()).isEqualTo(11);
+        assertThat(result.getContent()).containsExactly(
+                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.SUCCESS, NOW, BigDecimal.TEN));
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "ADMIN")
+    void getPayments_withInvalidArguments_isRejected() {
+        PageRequest pageable = PageRequest.of(0, 20);
+
+        assertThatThrownBy(() -> paymentService.getPayments(-1L, null, null, pageable))
+                .isInstanceOf(ConstraintViolationException.class);
+        assertThatThrownBy(() -> paymentService.getPayments(null, 0L, null, pageable))
+                .isInstanceOf(ConstraintViolationException.class);
+        assertThatThrownBy(() -> paymentService.getPayments(null, null, null, null))
+                .isInstanceOf(ConstraintViolationException.class);
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
     void getUserTotal_returnsSumForCurrentUser() {
         when(paymentRepository.sumByUserIdAndTimestampBetween(7L, FROM, TO)).thenReturn(new BigDecimal("150.00"));
 
@@ -192,6 +243,32 @@ class PaymentServiceImplTest {
     void getUserTotal_rejectsReversedRange() {
         assertThatThrownBy(() -> paymentService.getUserTotal(7L, TO, FROM))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getUserTotal_acceptsRangeOfSingleInstant() {
+        when(paymentRepository.sumByUserIdAndTimestampBetween(7L, FROM, FROM)).thenReturn(BigDecimal.ZERO);
+
+        assertThat(paymentService.getUserTotal(7L, FROM, FROM).total()).isZero();
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getUserTotal_forAnotherUser_isDenied() {
+        assertThatThrownBy(() -> paymentService.getUserTotal(8L, FROM, TO))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "7", roles = "USER")
+    void getUserTotal_withMissingDates_isRejected() {
+        assertThatThrownBy(() -> paymentService.getUserTotal(7L, null, TO))
+                .isInstanceOf(ConstraintViolationException.class);
+        assertThatThrownBy(() -> paymentService.getUserTotal(7L, FROM, null))
+                .isInstanceOf(ConstraintViolationException.class);
+        verifyNoInteractions(paymentRepository);
     }
 
     @Test
@@ -210,6 +287,24 @@ class PaymentServiceImplTest {
     void getTotalForAllUsers_userIsDenied() {
         assertThatThrownBy(() -> paymentService.getTotalForAllUsers(FROM, TO))
                 .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "ADMIN")
+    void getTotalForAllUsers_rejectsReversedRange() {
+        assertThatThrownBy(() -> paymentService.getTotalForAllUsers(TO, FROM))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "ADMIN")
+    void getTotalForAllUsers_withMissingDates_isRejected() {
+        assertThatThrownBy(() -> paymentService.getTotalForAllUsers(null, TO))
+                .isInstanceOf(ConstraintViolationException.class);
+        assertThatThrownBy(() -> paymentService.getTotalForAllUsers(FROM, null))
+                .isInstanceOf(ConstraintViolationException.class);
+        verifyNoInteractions(paymentRepository);
     }
 
     private void returnSavedPaymentWithId(Long id) {
