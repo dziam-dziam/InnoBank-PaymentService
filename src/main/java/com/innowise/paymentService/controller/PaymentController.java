@@ -31,12 +31,9 @@ public class PaymentController {
     private final PaymentService paymentService;
 
     @PostMapping
-    public ResponseEntity<ResponsePaymentDto> createPayment(
-            @Valid @RequestBody CreatePaymentDto dto, Authentication authentication
-    ) {
+    public ResponseEntity<ResponsePaymentDto> createPayment(@Valid @RequestBody CreatePaymentDto dto, Authentication authentication) {
         ResponsePaymentDto payment = paymentService.createPayment(currentUserId(authentication), dto);
-        URI location = ServletUriComponentsBuilder.fromCurrentRequestUri()
-                .path("/{id}").buildAndExpand(payment.id()).toUri();
+        URI location = ServletUriComponentsBuilder.fromCurrentRequestUri().path("/{id}").buildAndExpand(payment.id()).toUri();
         return ResponseEntity.created(location).body(payment);
     }
 
