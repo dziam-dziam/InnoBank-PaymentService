@@ -1,6 +1,8 @@
 package com.innowise.paymentService.service;
 
 import com.innowise.paymentService.client.RandomNumberClient;
+import com.innowise.paymentService.kafka.event.PaymentEvent;
+import com.innowise.paymentService.kafka.event.PaymentEventType;
 import com.innowise.paymentService.exception.RandomNumberServiceUnavailableException;
 import com.innowise.paymentService.mapper.PaymentMapperImpl;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
@@ -24,6 +26,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.validation.beanvalidation.MethodValidationPostProcessor;
 
@@ -41,6 +45,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @SpringJUnitConfig(PaymentServiceImplTest.Config.class)
+@RecordApplicationEvents
 class PaymentServiceImplTest {
 
     private static final Instant NOW = Instant.parse("2026-12-13T12:00:00Z");
@@ -71,6 +76,9 @@ class PaymentServiceImplTest {
     @MockitoBean
     private RandomNumberClient randomNumberClient;
 
+    @Autowired
+    private ApplicationEvents applicationEvents;
+
     @Test
     @WithMockUser(username = "7", roles = "USER")
     void createPayment_withEvenRandomNumber_savesSuccessfulPayment() {
@@ -87,6 +95,8 @@ class PaymentServiceImplTest {
         assertThat(saved.getValue().getTimestamp()).isEqualTo(NOW);
         assertThat(result).isEqualTo(
                 new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
+        assertThat(applicationEvents.stream(PaymentEvent.class)).containsExactly(new PaymentEvent(
+                PaymentEventType.CREATE_PAYMENT, 1L, 3L, 7L, PaymentStatus.SUCCESS, new BigDecimal("49.99"), NOW));
     }
 
     @Test
@@ -98,6 +108,10 @@ class PaymentServiceImplTest {
         ResponsePaymentDto result = paymentService.createPayment(7L, new CreatePaymentDto(3L, BigDecimal.TEN));
 
         assertThat(result.status()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(applicationEvents.stream(PaymentEvent.class))
+                .singleElement()
+                .extracting(PaymentEvent::status)
+                .isEqualTo(PaymentStatus.FAILED);
     }
 
     @Test
@@ -109,6 +123,7 @@ class PaymentServiceImplTest {
         assertThatThrownBy(() -> paymentService.createPayment(7L, new CreatePaymentDto(3L, BigDecimal.TEN)))
                 .isInstanceOf(RandomNumberServiceUnavailableException.class);
         verifyNoInteractions(paymentRepository);
+        assertThat(applicationEvents.stream(PaymentEvent.class)).isEmpty();
     }
 
     @Test

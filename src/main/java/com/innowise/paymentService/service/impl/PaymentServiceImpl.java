@@ -11,6 +11,7 @@ import com.innowise.paymentService.repository.PaymentRepository;
 import com.innowise.paymentService.service.PaymentService;
 import com.innowise.paymentService.specification.PaymentSpecifications;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -32,6 +33,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentMapper paymentMapper;
     private final RandomNumberClient randomNumberClient;
     private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -41,7 +43,10 @@ public class PaymentServiceImpl implements PaymentService {
         payment.setStatus(resolveStatus(randomNumberClient.getRandomNumber()));
         payment.setTimestamp(Instant.now(clock));
 
-        return paymentMapper.toDto(paymentRepository.save(payment));
+        Payment savedPayment = paymentRepository.save(payment);
+        eventPublisher.publishEvent(paymentMapper.toCreatePaymentEvent(savedPayment));
+
+        return paymentMapper.toDto(savedPayment);
     }
 
     @Override
