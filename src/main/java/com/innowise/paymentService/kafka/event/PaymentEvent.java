@@ -7,7 +7,7 @@ import java.time.Instant;
 
 public record PaymentEvent(
         PaymentEventType eventType,
-        Long paymentId,
+        String paymentId,
         Long orderId,
         Long userId,
         PaymentStatus status,

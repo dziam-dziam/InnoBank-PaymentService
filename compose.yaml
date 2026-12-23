@@ -1,4 +1,192 @@
 services:
+  api-gateway:
+    image: innobank-api-gateway:local
+    build: ../api-gateway
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8082
+      USER_SERVICE_URL: http://user-service:8081
+      ORDER_SERVICE_URL: http://order-service:8083
+      PAYMENT_SERVICE_URL: http://payment-service:8084
+      GATEWAY_INTERNAL_PASSWORD: "${GATEWAY_INTERNAL_PASSWORD:?Set GATEWAY_INTERNAL_PASSWORD in .env}"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  payment-service:
+    image: innobank-payment-service:local
+    build: .
+    ports:
+      - "127.0.0.1:8084:8084"
+    environment:
+      MONGODB_URI: "mongodb://payments:${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in .env}@mongodb:27017/payments?authSource=admin"
+      AUTH_SERVICE_URL: http://auth-service:8082
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8084"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  mongodb:
+    image: mongo:8
+    ports:
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: payments
+      MONGO_INITDB_ROOT_PASSWORD: "${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in .env}"
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "mongodb://127.0.0.1:27017", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+      start_period: 10s
+
+  auth-service:
+    image: innobank-auth-service:local
+    build: ../authService
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-db:5432/auth_db
+      DB_USERNAME: auth
+      DB_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD in .env}"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  auth-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD in .env}"
+    volumes:
+      - auth-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  user-service:
+    image: innobank-user-service:local
+    build: ../userService
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_HOST: user-db
+      DB_PORT: 5432
+      DB_NAME: users
+      DB_USER: users
+      DB_PASSWORD: "${USER_DB_PASSWORD:?Set USER_DB_PASSWORD in .env}"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      AUTH_SERVICE_URL: http://auth-service:8082
+      AUTH_SERVICE_INTERNAL_PASSWORD: "${AUTH_SERVICE_INTERNAL_PASSWORD:?Set AUTH_SERVICE_INTERNAL_PASSWORD in .env}"
+      ORDER_SERVICE_INTERNAL_PASSWORD: "${ORDER_SERVICE_INTERNAL_PASSWORD:?Set ORDER_SERVICE_INTERNAL_PASSWORD in .env}"
+      GATEWAY_INTERNAL_PASSWORD: "${GATEWAY_INTERNAL_PASSWORD:?Set GATEWAY_INTERNAL_PASSWORD in .env}"
+    depends_on:
+      user-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  user-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: users
+      POSTGRES_USER: users
+      POSTGRES_PASSWORD: "${USER_DB_PASSWORD:?Set USER_DB_PASSWORD in .env}"
+    volumes:
+      - user-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  order-service:
+    image: innobank-order-service:local
+    build: ../orderService
+    ports:
+      - "127.0.0.1:8083:8083"
+    environment:
+      DB_URL: jdbc:postgresql://order-db:5432/orders
+      DB_USER: orders
+      DB_PASSWORD: "${ORDER_DB_PASSWORD:?Set ORDER_DB_PASSWORD in .env}"
+      AUTH_SERVICE_URL: http://auth-service:8082
+      USER_SERVICE_URL: http://user-service:8081
+      ORDER_SERVICE_INTERNAL_PASSWORD: "${ORDER_SERVICE_INTERNAL_PASSWORD:?Set ORDER_SERVICE_INTERNAL_PASSWORD in .env}"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on:
+      order-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8083"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  order-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: "${ORDER_DB_PASSWORD:?Set ORDER_DB_PASSWORD in .env}"
+    volumes:
+      - order-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
   kafka:
     image: apache/kafka:4.4.0
     container_name: innobank-kafka
@@ -42,4 +230,8 @@ services:
         condition: service_healthy
 
 volumes:
+  mongodb-data:
+  auth-db-data:
+  user-db-data:
+  order-db-data:
   kafka-data:

@@ -12,12 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.kafka.KafkaContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -31,7 +33,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -75,7 +80,7 @@ class CreatePaymentIT extends AbstractIntegrationTest {
         assertThat(events.getFirst().headers().lastHeader("__TypeId__")).isNull();
         JsonNode event = objectMapper.readTree(events.getFirst().value());
         assertThat(event.get("eventType").asString()).isEqualTo("CREATE_PAYMENT");
-        assertThat(event.get("paymentId").asLong()).isEqualTo(saved.getId());
+        assertThat(event.get("paymentId").asString()).isEqualTo(saved.getId());
         assertThat(event.get("orderId").asLong()).isEqualTo(101L);
         assertThat(event.get("userId").asLong()).isEqualTo(USER_ID);
         assertThat(event.get("status").asString()).isEqualTo("SUCCESS");
@@ -93,6 +98,42 @@ class CreatePaymentIT extends AbstractIntegrationTest {
 
         assertThat(singleSavedPayment().getStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(readEventStatuses(102L)).containsExactly("FAILED");
+    }
+
+    @Test
+    void locationHeader_leadsToCreatedPayment() throws Exception {
+        randomNumberApiReturns("42");
+
+        String location = createPayment(108L, "10.00")
+                .andExpect(header().exists(HttpHeaders.LOCATION))
+                .andReturn().getResponse().getHeader(HttpHeaders.LOCATION);
+
+        mockMvc.perform(request(HttpMethod.GET, URI.create(location))
+                        .header(HttpHeaders.AUTHORIZATION, userToken(USER_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(108));
+        mockMvc.perform(request(HttpMethod.GET, URI.create(location))
+                        .header(HttpHeaders.AUTHORIZATION, userToken(USER_ID + 1)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void kafkaIsDown_paymentIsCreatedAndEventIsSentLater() throws Exception {
+        randomNumberApiReturns("42");
+        kafka.getDockerClient().pauseContainerCmd(kafka.getContainerId()).exec();
+        try {
+            Instant start = Instant.now();
+            createPayment(109L, "10.00").andExpect(status().isCreated());
+
+            assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(5));
+            assertThat(singleSavedPayment().getEventSent()).isFalse();
+        } finally {
+            kafka.getDockerClient().unpauseContainerCmd(kafka.getContainerId()).exec();
+        }
+
+        await().atMost(Duration.ofSeconds(60))
+                .untilAsserted(() -> assertThat(singleSavedPayment().getEventSent()).isTrue());
+        assertThat(readEventStatuses(109L)).contains("SUCCESS");
     }
 
     @Test

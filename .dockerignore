@@ -1,0 +1,9 @@
+.git
+.idea
+.mvn
+target
+src/test
+.env
+.env.*
+*.log
+HELP.md

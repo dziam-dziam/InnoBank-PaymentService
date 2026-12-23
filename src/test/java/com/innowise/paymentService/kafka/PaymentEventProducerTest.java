@@ -4,6 +4,8 @@ import com.innowise.paymentService.kafka.event.PaymentEvent;
 import com.innowise.paymentService.kafka.event.PaymentEventType;
 import com.innowise.paymentService.kafka.producer.PaymentEventProducer;
 import com.innowise.paymentService.model.enums.PaymentStatus;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
@@ -12,6 +14,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,32 +22,29 @@ import static org.mockito.Mockito.when;
 class PaymentEventProducerTest {
 
     private static final String TOPIC = "payment-events";
+    private static final PaymentEvent EVENT = new PaymentEvent(PaymentEventType.CREATE_PAYMENT, "payment-1", 3L, 7L,
+            PaymentStatus.SUCCESS, new BigDecimal("49.99"), Instant.parse("2026-12-21T12:00:00Z"));
 
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, PaymentEvent> kafkaTemplate = mock(KafkaTemplate.class);
     private final PaymentEventProducer producer = new PaymentEventProducer(kafkaTemplate, TOPIC);
 
     @Test
-    void send_usesOrderIdAsMessageKeyAndSurvivesKafkaFailure() {
-        PaymentEvent event = new PaymentEvent(PaymentEventType.CREATE_PAYMENT, 1L, 3L, 7L,
-                PaymentStatus.SUCCESS, new BigDecimal("49.99"), Instant.parse("2026-12-21T12:00:00Z"));
-        when(kafkaTemplate.send(TOPIC, "3", event))
-                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+    void send_usesOrderIdAsMessageKey() {
+        RecordMetadata metadata = new RecordMetadata(new TopicPartition(TOPIC, 0), 0, 0, 0, 0, 0);
+        when(kafkaTemplate.send(TOPIC, "3", EVENT))
+                .thenReturn(CompletableFuture.completedFuture(new SendResult<>(null, metadata)));
 
-        producer.send(event);
+        producer.send(EVENT);
 
-        verify(kafkaTemplate).send(TOPIC, "3", event);
+        verify(kafkaTemplate).send(TOPIC, "3", EVENT);
     }
 
     @Test
-    void send_doesNotBlockWhileKafkaIsStillSending() {
-        PaymentEvent event = new PaymentEvent(PaymentEventType.CREATE_PAYMENT, 2L, 4L, 7L,
-                PaymentStatus.FAILED, BigDecimal.TEN, Instant.parse("2026-12-21T12:00:00Z"));
-        when(kafkaTemplate.send(TOPIC, "4", event))
-                .thenReturn(new CompletableFuture<SendResult<String, PaymentEvent>>());
+    void send_throwsWhenKafkaDoesNotConfirm() {
+        when(kafkaTemplate.send(TOPIC, "3", EVENT))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
 
-        producer.send(event);
-
-        verify(kafkaTemplate).send(TOPIC, "4", event);
+        assertThatThrownBy(() -> producer.send(EVENT)).hasRootCauseMessage("broker down");
     }
 }

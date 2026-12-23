@@ -29,7 +29,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 
 /**
- * Runs the whole application against real PostgreSQL and Kafka containers.
+ * Runs the whole application against real MongoDB and Kafka containers.
  * WireMock stands in for the two external HTTP services: the random number API and the Auth Service (JWKS).
  */
 @SpringBootTest
