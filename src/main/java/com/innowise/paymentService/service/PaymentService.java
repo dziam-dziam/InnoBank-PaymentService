@@ -16,6 +16,8 @@ public interface PaymentService {
 
     ResponsePaymentDto createPayment(@NotNull @Positive Long userId, @NotNull @Valid CreatePaymentDto dto);
 
+    ResponsePaymentDto getPayment(@NotNull String id);
+
     Page<ResponsePaymentDto> getPayments(
             @Positive Long userId,
             @Positive Long orderId,
