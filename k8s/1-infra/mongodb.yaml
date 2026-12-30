@@ -41,10 +41,14 @@ spec:
               command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
             periodSeconds: 10
             timeoutSeconds: 10
+          startupProbe:
+            tcpSocket:
+              port: 27017
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             tcpSocket:
               port: 27017
-            initialDelaySeconds: 30
             periodSeconds: 10
           volumeMounts:
             - name: data

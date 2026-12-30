@@ -62,10 +62,14 @@ spec:
             tcpSocket:
               port: 9092
             periodSeconds: 5
+          startupProbe:
+            tcpSocket:
+              port: 9092
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             tcpSocket:
               port: 9092
-            initialDelaySeconds: 60
             periodSeconds: 10
           volumeMounts:
             - name: data
