@@ -21,7 +21,6 @@ public class PaymentEventProducer {
         this.topic = topic;
     }
 
-    /** Waits until Kafka confirms the event and throws an exception when it does not. */
     public void send(PaymentEvent event) {
         RecordMetadata metadata = kafkaTemplate.send(topic, String.valueOf(event.orderId()), event)
                 .join()

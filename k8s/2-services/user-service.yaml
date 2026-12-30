@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+spec:
+  selector:
+    app: user-service
+  ports:
+    - port: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-service
+  template:
+    metadata:
+      labels:
+        app: user-service
+    spec:
+      containers:
+        - name: user-service
+          image: innobank-user-service:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: innobank-config
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: docker
+            - name: DB_HOST
+              value: user-db
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: users
+            - name: DB_USER
+              value: users
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: innobank-secrets
+                  key: USER_DB_PASSWORD
+            - name: REDIS_HOST
+              value: redis
+            - name: REDIS_PORT
+              value: "6379"
+            - name: AUTH_SERVICE_INTERNAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: innobank-secrets
+                  key: AUTH_SERVICE_INTERNAL_PASSWORD
+            - name: ORDER_SERVICE_INTERNAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: innobank-secrets
+                  key: ORDER_SERVICE_INTERNAL_PASSWORD
+            - name: GATEWAY_INTERNAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: innobank-secrets
+                  key: GATEWAY_INTERNAL_PASSWORD
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8081
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              memory: 384Mi
+            limits:
+              memory: 768Mi
