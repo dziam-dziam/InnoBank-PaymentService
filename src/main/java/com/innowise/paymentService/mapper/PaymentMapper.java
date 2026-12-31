@@ -1,5 +1,6 @@
 package com.innowise.paymentService.mapper;
 
+import com.innowise.paymentService.kafka.event.PaymentEvent;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
 import com.innowise.paymentService.model.entity.Payment;
@@ -18,4 +19,8 @@ public interface PaymentMapper {
     @Mapping(target = "paymentAmount", source = "dto.paymentAmount")
     @Mapping(target = "userId", source = "userId")
     Payment toEntity(CreatePaymentDto dto, Long userId);
+
+    @Mapping(target = "eventType", constant = "CREATE_PAYMENT")
+    @Mapping(target = "paymentId", source = "id")
+    PaymentEvent toCreatePaymentEvent(Payment payment);
 }

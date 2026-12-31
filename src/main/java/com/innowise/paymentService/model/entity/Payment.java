@@ -1,57 +1,58 @@
 package com.innowise.paymentService.model.entity;
 
 import com.innowise.paymentService.model.enums.PaymentStatus;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.Field;
+import org.springframework.data.mongodb.core.mapping.FieldType;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 
-@Entity
-@Table(name = "payments")
+@Document(collection = "payments")
 @Getter
 @Setter
 @NoArgsConstructor
 public class Payment {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    private String id;
 
     @NotNull(message = "Order id cannot be null")
-    @Column(name = "order_id", nullable = false)
+    @Indexed
+    @Field("order_id")
     private Long orderId;
 
     @NotNull(message = "User id cannot be null")
-    @Column(name = "user_id", nullable = false)
+    @Indexed
+    @Field("user_id")
     private Long userId;
 
     @NotNull(message = "Status cannot be null")
-    @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 20)
+    @Indexed
     private PaymentStatus status;
 
     @NotNull(message = "Timestamp cannot be null")
-    @Column(name = "timestamp", nullable = false)
+    @Indexed
     private Instant timestamp;
 
     @NotNull(message = "Payment amount cannot be null")
     @DecimalMin(value = "0.01", message = "Payment amount must be greater than 0")
     @Digits(integer = 17, fraction = 2)
-    @Column(name = "payment_amount", nullable = false, precision = 19, scale = 2)
+    @Field(name = "payment_amount", targetType = FieldType.DECIMAL128)
     private BigDecimal paymentAmount;
+
+    /** False until Kafka confirms the CREATE_PAYMENT event. */
+    @Indexed
+    @Field("event_sent")
+    private Boolean eventSent;
 
     @Override
     public final boolean equals(Object object) {

@@ -1,4 +1,0 @@
-databaseChangeLog:
-  - include:
-      file: changes/000.00.01/changelog-JAC-21-payments.yaml
-      relativeToChangelogFile: true

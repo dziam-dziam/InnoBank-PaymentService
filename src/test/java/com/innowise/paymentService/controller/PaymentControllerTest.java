@@ -3,6 +3,7 @@ package com.innowise.paymentService.controller;
 import com.innowise.paymentService.auth.config.JwtConfig;
 import com.innowise.paymentService.auth.config.SecurityConfig;
 import com.innowise.paymentService.auth.security.SecurityErrorHandler;
+import com.innowise.paymentService.exception.PaymentNotFoundException;
 import com.innowise.paymentService.exception.RandomNumberServiceUnavailableException;
 import com.innowise.paymentService.model.dto.request.CreatePaymentDto;
 import com.innowise.paymentService.model.dto.response.ResponsePaymentDto;
@@ -56,7 +57,7 @@ class PaymentControllerTest {
     @Test
     void createPayment_usesUserIdFromToken() throws Exception {
         when(paymentService.createPayment(eq(7L), any(CreatePaymentDto.class))).thenReturn(
-                new ResponsePaymentDto(1L, 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
+                new ResponsePaymentDto("payment-1", 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
 
         mockMvc.perform(post("/api/payments")
                         .with(jwt().jwt(token -> token.subject("7").claim("role", "USER")))
@@ -65,7 +66,7 @@ class PaymentControllerTest {
                                 {"orderId": 3, "paymentAmount": 49.99}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(header().string("Location", "http://localhost/api/payments/1"))
+                .andExpect(header().string("Location", "http://localhost/api/payments/payment-1"))
                 .andExpect(jsonPath("$.userId").value(7))
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
 
@@ -97,6 +98,26 @@ class PaymentControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.length()").value(2));
         verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void getPayment_returnsPayment() throws Exception {
+        when(paymentService.getPayment("payment-1")).thenReturn(
+                new ResponsePaymentDto("payment-1", 3L, 7L, PaymentStatus.SUCCESS, NOW, new BigDecimal("49.99")));
+
+        mockMvc.perform(get("/api/payments/payment-1")
+                        .with(jwt().jwt(token -> token.subject("7"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("payment-1"));
+    }
+
+    @Test
+    void getPayment_whenMissing_returns404() throws Exception {
+        when(paymentService.getPayment("missing")).thenThrow(new PaymentNotFoundException("missing"));
+
+        mockMvc.perform(get("/api/payments/missing")
+                        .with(jwt().jwt(token -> token.subject("7"))))
+                .andExpect(status().isNotFound());
     }
 
     @Test
